@@ -317,8 +317,10 @@ nav button.on{color:var(--accent);font-weight:600}
   </div>
 
   <div class="card">
-    <h2>Lever 1 · Extra shifts</h2>
-    <div id="extraShifts"></div>
+    <h2>Lever 1 · Extra hours</h2>
+    <div class="sub">Add hours to any day of the week, every week, on top of your regular schedule.</div>
+    <div id="extraDays" style="margin-top:6px"></div>
+    <div id="extraShifts" style="margin-top:10px"></div>
   </div>
 
   <div class="card">
@@ -369,7 +371,7 @@ const FREQ_LBL={weekly:'Weekly',biweekly:'Every 2 weeks',semimonthly:'Twice a mo
 const freqOpts=v=>Object.keys(FREQ).map(k=>`<option value="${k}" ${v===k?'selected':''}>${FREQ_LBL[k]}</option>`).join('');
 const DEFAULT_CATS=['Groceries','Eating out','Coffee & snacks','Fuel','Vehicle','Household','Clothing','Health','Pets','Entertainment','Gifts','Travel','Business supplies','Bills','Housing','Utilities','Phone & internet','Insurance','Subscriptions','Debt payments','Other'];
 
-const fresh=()=>({settings:{tax:25,savings:0},shifts:[],vacation:[],days:{},recurring:[],debts:[],budgets:{},categories:DEFAULT_CATS.slice(),txns:[],planned:[],assets:[],plan:{shifts:[],cuts:{},fixedCuts:{},sell:[]}});
+const fresh=()=>({settings:{tax:25,savings:0},shifts:[],vacation:[],days:{},recurring:[],debts:[],budgets:{},categories:DEFAULT_CATS.slice(),txns:[],planned:[],assets:[],plan:{shifts:[],extra:{},cuts:{},fixedCuts:{},sell:[]}});
 let S;
 try{S=JSON.parse(localStorage.getItem(KEY))||fresh();}catch(e){S=fresh();}
 S=Object.assign(fresh(),S); S.plan=Object.assign(fresh().plan,S.plan||{}); S.settings=Object.assign(fresh().settings,S.settings||{});
@@ -492,7 +494,10 @@ function catAvg3(c){const from=iso(addDays(today(),-91));return S.txns.filter(t=
 const catBasis=c=>num(S.budgets[c])>0?num(S.budgets[c]):catAvg3(c);
 const varTotal=()=>S.categories.reduce((a,c)=>a+catBasis(c),0);
 const surplus=()=>avgMonthlyGross()*netRate()-fixedTotal()-varTotal();
-const extraMonthly=()=>S.shifts.filter(s=>!s.regular&&S.plan.shifts.includes(s.id)).reduce((a,s)=>a+shiftPay(s),0)*52/12*netRate();
+const defRate=wd=>{const r=S.shifts.filter(s=>s.regular&&s.day===wd)[0]||S.shifts.filter(s=>s.regular)[0];return r?num(r.rate):0;};
+const exRate=wd=>{const e=(S.plan.extra||{})[wd];return e&&e.rate!==''&&e.rate!=null?num(e.rate):defRate(wd);};
+const extraDayWeekly=()=>Object.keys(S.plan.extra||{}).reduce((a,wd)=>a+num(S.plan.extra[wd].hours)*exRate(+wd),0);
+const extraMonthly=()=>(S.shifts.filter(s=>!s.regular&&S.plan.shifts.includes(s.id)).reduce((a,s)=>a+shiftPay(s),0)+extraDayWeekly())*52/12*netRate();
 function cutsMonthly(){
   let t=0;
   for(const c in S.plan.cuts){if(S.categories.includes(c))t+=catBasis(c)*num(S.plan.cuts[c])/100;}
@@ -539,6 +544,8 @@ function synopsis(){
   const sells=toSell().map(a=>'sell the '+a.name);
   const ex=S.shifts.filter(x=>!x.regular&&S.plan.shifts.includes(x.id)).sort((a,b)=>ORDER.indexOf(a.day)-ORDER.indexOf(b.day))
     .map(x=>`work ${x.name&&x.name!=='Shift'?x.name+' ('+x.hours+' h)':x.hours+' h extra'} on ${DAYS_FULL[x.day]}s`);
+  const xd=ORDER.filter(wd=>num((S.plan.extra||{})[wd]&&S.plan.extra[wd].hours)>0).map(wd=>`${+num(S.plan.extra[wd].hours).toFixed(2)} h`+'|'+DAYS_FULL[wd]+'s');
+  if(xd.length){const byH={},ord=[];xd.forEach(x=>{const[h,d]=x.split('|');if(!byH[h]){byH[h]=[];ord.push(h);}byH[h].push(d);});ex.push('add '+andJoin(ord.map(h=>h+' on '+andJoin(byH[h]))));}
   const cuts=Object.keys(S.plan.cuts).filter(c=>S.categories.includes(c)&&num(S.plan.cuts[c])>0).map(c=>num(S.plan.cuts[c])>=100?'cut '+c.toLowerCase()+' completely':'cut '+c.toLowerCase()+' by '+num(S.plan.cuts[c])+'%');
   const sp_=soldPayIds();
   const lows=Object.keys(S.plan.fixedCuts).map(id=>{const r=activeRec().find(x=>x.id===id);const v=S.plan.fixedCuts[id];return r&&!sp_.has(id)&&v!==''&&v!=null?'lower '+r.biz+' to '+money(num(v),num(v)%1?2:0):null;}).filter(Boolean);
@@ -916,9 +923,17 @@ function renderGoals(){
      <button class="tog ${p.goal?'reg':''}" onclick="App.togGoal('${p.id}')">${p.goal?'⚑ Goal':(s.short>0?'⚑ Flag':'Flag')}</button>
      </div></div>`;}).join('')+'<div class="sub" style="margin-top:4px">Tick the box when it’s achieved. Tap a name to edit or delete it.</div>':'<div class="empty">Nothing planned yet.</div>';
 
+  const XE=S.plan.extra||{};
+  $('#extraDays').innerHTML='<div class="dshift" style="grid-template-columns:52px 1fr 1fr 1.3fr;margin-top:0"><span class="sub"></span><span class="sub">+ hours / wk</span><span class="sub">$/hour</span><span class="sub" style="text-align:right">net / month</span></div>'+
+    ORDER.map(wd=>{const e=XE[wd]||{},h=num(e.hours),reg=S.shifts.filter(x=>x.regular&&x.day===wd).reduce((a,x)=>a+num(x.hours),0);return `<div class="dshift" style="grid-template-columns:52px 1fr 1fr 1.3fr">
+      <span><b>${DAYS[wd]}</b><br><span class="sub" style="font-size:11px">${reg?+reg.toFixed(2)+' h reg':'off'}</span></span>
+      <input data-k="xh-${wd}" type="number" inputmode="decimal" step="0.25" min="0" placeholder="0" value="${e.hours||''}" onchange="App.setExtra(${wd},'hours',this.value)">
+      <input data-k="xr-${wd}" type="number" inputmode="decimal" step="0.01" placeholder="${defRate(wd)||'$/hr'}" value="${e.rate==null?'':e.rate}" onchange="App.setExtra(${wd},'rate',this.value)">
+      <span class="sub" style="text-align:right">${h?'+'+money(h*exRate(wd)*52/12*netRate()):''}</span></div>`;}).join('')+
+    (extraDayWeekly()?`<div class="kv total"><span>Extra hours, net per month</span><span>+${money(extraDayWeekly()*52/12*netRate())}</span></div>`:'');
   const ex=S.shifts.filter(s=>!s.regular);
-  $('#extraShifts').innerHTML=ex.length?ex.sort((a,b)=>ORDER.indexOf(a.day)-ORDER.indexOf(b.day)).map(s=>`<label class="check"><input type="checkbox" ${S.plan.shifts.includes(s.id)?'checked':''} onchange="App.planTog('shifts','${s.id}',this.checked)"><span class="main">${DAYS[s.day]} · ${esc(s.name||'Shift')}<br><span class="sub">${s.hours} h × ${money(num(s.rate),2)}</span></span><span class="sub">+${money(shiftPay(s)*52/12*netRate())}/mo net</span></label>`).join('')
-    :'<div class="empty">No extra shifts yet. On the Budget tab, add shifts you could pick up and mark them <b>Extra</b>.</div>';
+  $('#extraShifts').innerHTML=ex.length?'<div class="sub" style="margin-bottom:2px">Saved extra shifts</div>'+ex.sort((a,b)=>ORDER.indexOf(a.day)-ORDER.indexOf(b.day)).map(s=>`<label class="check"><input type="checkbox" ${S.plan.shifts.includes(s.id)?'checked':''} onchange="App.planTog('shifts','${s.id}',this.checked)"><span class="main">${DAYS[s.day]} · ${esc(s.name||'Shift')}<br><span class="sub">${s.hours} h × ${money(num(s.rate),2)}</span></span><span class="sub">+${money(shiftPay(s)*52/12*netRate())}/mo net</span></label>`).join('')
+    :'';
 
   const cats=S.categories.filter(c=>catBasis(c)>0);
   $('#cuts').innerHTML=cats.length?'<div class="sub" style="margin-bottom:4px">Cut variable categories</div>'+cats.map(c=>{const v=num(S.plan.cuts[c]);return `<div class="row" style="margin-top:6px"><span>${esc(c)}<br><span class="muted" style="font-size:12px">${money(catBasis(c))}/mo${v?` → save ${money(catBasis(c)*v/100)}`:''}</span></span>
@@ -1188,6 +1203,7 @@ const App={
     const st=plannedStatus()[S.planned[S.planned.length-1].id];if(st.short>0)toast('Short '+money(st.short)+' by then. Flag it as a goal?');},
   togGoal(id){const p=S.planned.find(x=>x.id===id);p.goal=!p.goal;save();renderAll();},
   planTog(k,id,on){S.plan[k]=S.plan[k].filter(x=>x!==id);if(on)S.plan[k].push(id);save();rerender();},
+  setExtra(wd,f,v){S.plan.extra=S.plan.extra||{};const e=S.plan.extra[wd]=S.plan.extra[wd]||{};e[f]=v===''?'':Math.max(0,num(v));if(!num(e.hours)&&(e.rate===''||e.rate==null))delete S.plan.extra[wd];save();rerender();},
   setCut(c,v){if(+v)S.plan.cuts[c]=+v;else delete S.plan.cuts[c];save();rerender();},
   setFixedCut(id,v){if(v==='')delete S.plan.fixedCuts[id];else S.plan.fixedCuts[id]=num(v);save();rerender();},
   addAsset(){const n=$('#aName').value.trim(),v=num($('#aVal').value),o=num($('#aOwe').value);if(!n)return flag($('#aName'));if(!(v>0))return flag($('#aVal'));const a={id:uid(),name:n,value:v,owing:o,payRid:null};S.assets.push(a);$('#aName').value=$('#aVal').value=$('#aOwe').value='';save();if(o>0)setTimeout(()=>App.editAsset(a.id),50);renderAll();},
